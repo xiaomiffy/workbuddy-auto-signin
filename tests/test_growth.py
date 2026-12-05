@@ -243,6 +243,30 @@ class MakeupTests(unittest.TestCase):
         self.assertFalse(quiet)
         self.assertIn("补登 2026-09-28 失败", out["report"])
 
+    def test_no_growth_skips_growth_center_entirely(self):
+        """--no-growth：定时任务只签到，成长中心一个写接口都不许碰。"""
+        claimed = (0, {"result": "CLAIMED", "credit": 100, "report": "成功领取 100 积分"})
+        with patch.object(signin, "run_auto", return_value=claimed), \
+                patch.object(signin, "run_growth") as growth, \
+                patch.object(signin, "post") as post:
+            code, out, quiet = signin.run_daily({}, "https://test.invalid", with_growth=False)
+        self.assertEqual((code, out["result"], quiet), (0, "CLAIMED", False))
+        growth.assert_not_called()
+        post.assert_not_called()
+        self.assertEqual((out["growth_result"], out["growth_credits"], out["credits_gained"]),
+                         ("SKIPPED", 0, 100))
+        self.assertFalse(out["needs_attention"])
+        self.assertIn("手动", out["growth"])
+
+    def test_no_growth_poll_is_quiet_when_already_signed(self):
+        """跳过成长中心后，轮询的静默判据只剩签到本身：已签就不该再落盘。"""
+        with patch.object(signin, "run_auto",
+                          return_value=(0, {"result": "ALREADY", "report": "今日已签过"})), \
+                patch.object(signin, "run_growth") as growth:
+            code, out, quiet = signin.run_daily({}, "https://test.invalid", with_growth=False)
+        self.assertEqual((code, out["growth_result"], quiet), (0, "SKIPPED", True))
+        growth.assert_not_called()
+
     def test_silent_poll_and_legacy_alias_log_makeup_failure(self):
         self.makeup_reply = 400, {"msg": "invalid request"}
         session = {"auth": {"accessToken": "synthetic-token", "endpoint": "https://test.invalid"},

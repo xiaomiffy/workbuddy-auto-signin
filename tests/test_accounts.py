@@ -382,7 +382,7 @@ class UnbindCleanupTests(AccountTestCase):
         self.assertTrue(signin.list_accounts()["accounts"][0]["credential_exists"])
         seen = []
 
-        def daily(headers, endpoint):
+        def daily(headers, endpoint, *_args):
             seen.append(account_token(headers))
             return 0, {"result": "ALREADY", "report": "ok"}, True
 
@@ -668,7 +668,7 @@ class RotationTests(AccountTestCase):
         self.calls = []
 
     def fake_daily(self, result="CLAIMED", code=0, quiet=True):
-        def run(headers, endpoint):
+        def run(headers, endpoint, *_args):
             token = account_token(headers)
             self.calls.append((token, endpoint))
             return code, {"result": result,
@@ -696,7 +696,7 @@ class RotationTests(AccountTestCase):
         self.assertIn("[b]", out["report"])
 
     def test_failure_in_one_account_does_not_stop_the_next(self):
-        def run(headers, endpoint):
+        def run(headers, endpoint, *_args):
             token = account_token(headers)
             self.calls.append((token, endpoint))
             if token == "token-b":
@@ -714,7 +714,7 @@ class RotationTests(AccountTestCase):
         self.assertTrue(out["needs_attention"])
 
     def test_unexpected_exception_isolated_to_one_account(self):
-        def run(headers, endpoint):
+        def run(headers, endpoint, *_args):
             token = account_token(headers)
             self.calls.append((token, endpoint))
             if token == "token-b":
@@ -796,7 +796,7 @@ class RotationTests(AccountTestCase):
     def test_budget_slice_is_restored_between_accounts(self):
         seen = []
 
-        def run(headers, endpoint):
+        def run(headers, endpoint, *_args):
             seen.append(signin._budget_left())
             return 0, {"result": "ALREADY", "report": "ok"}, True
 
@@ -890,7 +890,7 @@ class SnapshotSelectionTests(AccountTestCase):
 
         seen = []
 
-        def daily(headers, endpoint):
+        def daily(headers, endpoint, *_args):
             seen.append(account_token(headers))
             return 0, {"result": "ALREADY", "report": "ok"}, True
 
@@ -921,7 +921,7 @@ class SnapshotSelectionTests(AccountTestCase):
 
         seen = []
 
-        def daily(headers, endpoint):
+        def daily(headers, endpoint, *_args):
             seen.append(account_token(headers))
             return 0, {"result": "ALREADY", "report": "ok"}, True
 
@@ -1030,7 +1030,7 @@ class BoundIdentityExecutionTests(AccountTestCase):
         self.replace_a_with_b()
         seen = []
 
-        def daily(headers, endpoint):
+        def daily(headers, endpoint, *_args):
             seen.append(account_token(headers))
             return 0, {"result": "ALREADY", "report": "ok"}, True
 
@@ -1066,7 +1066,7 @@ class BoundIdentityExecutionTests(AccountTestCase):
         self.replace_a_with_b()
         seen = []
 
-        def daily(headers, endpoint):
+        def daily(headers, endpoint, *_args):
             seen.append(account_token(headers))
             return 0, {"result": "ALREADY", "report": "ok"}, True
 
@@ -1084,7 +1084,7 @@ class RunRecordIdentityTests(AccountTestCase):
         replacement.write_text(json.dumps(credential(uid=UID_B, token="token-b")), encoding="utf-8")
         seen = []
 
-        def daily(headers, endpoint):
+        def daily(headers, endpoint, *_args):
             seen.append(account_token(headers))
             result = subprocess.run(
                 [sys.executable, signin.__file__, "bind", "work", "--from", str(replacement), "--force"],
@@ -1105,7 +1105,7 @@ class RunRecordIdentityTests(AccountTestCase):
     def test_old_failure_does_not_update_same_uid_rebound_in_same_second(self):
         fixed = signin.datetime.fromisoformat("2026-11-13T12:00:00+08:00")
 
-        def daily(headers, endpoint):
+        def daily(headers, endpoint, *_args):
             self.bind("work", credential(uid=UID_A, token="token-fresh"), force=True)
             return 1, signin._auth_failure(401), False
 
@@ -1125,7 +1125,7 @@ class RunRecordIdentityTests(AccountTestCase):
     def test_old_run_does_not_update_unbound_then_recreated_name(self):
         self.bind("work", credential(uid=UID_A, token="token-a"))
 
-        def daily(headers, endpoint):
+        def daily(headers, endpoint, *_args):
             signin.unbind_account("work")
             self.bind("work", credential(uid=UID_B, token="token-b"))
             return 0, {"result": "ALREADY", "report": "old A"}, True
@@ -1145,7 +1145,7 @@ class FairnessTests(AccountTestCase):
         self.calls = []
 
     def fake_daily(self):
-        def run(headers, endpoint):
+        def run(headers, endpoint, *_args):
             self.calls.append(account_token(headers))
             return 0, {"result": "CLAIMED", "report": "ok"}, True
         return run
@@ -1192,7 +1192,7 @@ class IdentityFairnessTests(AccountTestCase):
         self.calls = []
 
     def fake_daily(self):
-        def run(headers, endpoint):
+        def run(headers, endpoint, *_args):
             self.calls.append(account_token(headers))
             return 0, {"result": "CLAIMED", "report": "ok"}, True
         return run
@@ -1228,7 +1228,7 @@ class IdentityTieOrderTests(AccountTestCase):
         registry["accounts"][0]["uid"] = ""
         signin.save_registry(registry)
         calls = []
-        with patch.object(signin, "run_daily", side_effect=lambda headers, endpoint: (
+        with patch.object(signin, "run_daily", side_effect=lambda headers, endpoint, *_args: (
                 calls.append(account_token(headers)) or 0,
                 {"result": "ALREADY", "report": "ok"}, True)), patch.object(signin, "emit"):
             self.assertEqual(signin._run("auto"), 0)
@@ -1325,7 +1325,7 @@ class ReservedNameTests(AccountTestCase):
         self.write_client(credential(uid=UID_LIVE, token="token-live"))
         seen = []
 
-        def daily(headers, endpoint):
+        def daily(headers, endpoint, *_args):
             seen.append(account_token(headers))
             return 0, {"result": "ALREADY", "report": "ok"}, True
 
@@ -1354,15 +1354,27 @@ class ActiveFieldTests(AccountTestCase):
 class CommandLineTests(AccountTestCase):
     def test_parse_argv_accepts_both_orders_and_flags(self):
         self.assertEqual(signin._parse_argv(["bind", "work", "--force"]),
-                         ("bind", "work", None, True))
+                         ("bind", "work", None, True, True))
         self.assertEqual(signin._parse_argv(["bind", "work", "--from", "x.info"]),
-                         ("bind", "work", "x.info", False))
+                         ("bind", "work", "x.info", False, True))
         self.assertEqual(signin._parse_argv(["--account=work", "silent"]),
-                         ("silent", "work", None, False))
+                         ("silent", "work", None, False, True))
         self.assertEqual(signin._parse_argv(["auto", "--account", "work"]),
-                         ("auto", "work", None, False))
-        self.assertEqual(signin._parse_argv([]), ("auto", None, None, False))
+                         ("auto", "work", None, False, True))
+        self.assertEqual(signin._parse_argv([]), ("auto", None, None, False, True))
         self.assertEqual(signin._parse_argv(["--help"])[0], "help")
+
+    def test_parse_argv_no_growth_only_applies_to_daily_actions(self):
+        # with_growth 是 no_growth 的反面：带开关时为 False，定时任务据此跳过成长中心。
+        self.assertEqual(signin._parse_argv(["silent", "--no-growth"]),
+                         ("silent", None, None, False, False))
+        self.assertEqual(signin._parse_argv(["--no-growth", "silent-poll", "--account", "work"]),
+                         ("silent-poll", "work", None, False, False))
+        # 没有"顺带跑成长中心"这件事的动作，给了开关就是误以为生效，直接报错。
+        for argv in (["growth", "--no-growth"], ["status", "--no-growth"],
+                     ["claim", "--no-growth"], ["bind", "work", "--no-growth"]):
+            with self.subTest(argv=argv), self.assertRaises(ValueError):
+                signin._parse_argv(argv)
 
     def test_parse_argv_rejects_bad_flags(self):
         for argv in (["--account"], ["--from"], ["--unknown"], ["auto", "extra"],

@@ -136,6 +136,11 @@ _config_warning = None   # 配置非法时的告警，由 emit 统一带进输�
 # 已安装的计划任务还在用它，必须继续认。
 POLL_ACTIONS = ("silent-poll", "silent-growth")
 
+# 允许加 --no-growth 的动作：只有这几条会"顺带跑成长中心"。growth 本身就是成长
+# 中心，给它加这个开关自相矛盾，故不在列。
+GROWTH_OPTIONAL_ACTIONS = ("auto", "silent", "auto-all", "silent-all",
+                           "silent-poll", "silent-growth")
+
 # ---- 多账号 ----
 # 账号清单与凭据副本默认放在脚本同目录的 accounts/ 下（可用 WORKBUDDY_ACCOUNTS_DIR 覆盖）。
 # 桌面端同一时刻只保存一个账号的令牌，所以每个账号的凭据是 bind 时的快照；脚本按快照
@@ -2911,8 +2916,8 @@ def run_auto(headers, endpoint):
     }
 
 
-def run_daily(headers, endpoint):
-    """一轮完整的日常：查状态→未签才领→再跑成长中心。返回 (退出码, 输出, 是否空跑)。
+def run_daily(headers, endpoint, with_growth=True):
+    """一轮完整的日常：查状态→未签才领→（可选）再跑成长中心。返回 (退出码, 输出, 是否空跑)。
 
     这是 auto / silent / silent-poll 三条路径的共用实现。轮询之所以要跑它而不是
     "只跑成长中心"，是因为签到原本一天只有 00:05 这一次机会：那一次撞上关机、
@@ -2921,6 +2926,10 @@ def run_daily(headers, endpoint):
 
     第三个返回值是给轮询用的静默判据：这一轮没有任何值得一提的事（已签 + 成长
     中心无可领取项）。定时任务不关心它，照写日志；轮询靠它决定要不要落盘。
+
+    with_growth=False 对应命令行 --no-growth：定时任务只签到，成长中心完全不动
+    （不领旅行礼物、不派 Buddy、不开盲盒、不领任务奖励）。要成长中心就手动跑
+    `signin.py growth`，那条路径不经过这个函数，因此不受此开关影响。
     """
     code, out = run_auto(headers, endpoint)
     # 网络本就不可达时不必再跑成长中心的一串请求（每个都要重试+等待），也免得
@@ -2934,6 +2943,17 @@ def run_daily(headers, endpoint):
         out["growth"] = "认证或权限检查未通过，成长中心跳过"
         out["growth_result"] = out["result"]
         return code, out, False
+    # 手动模式：定时任务只签到，成长中心一律不碰。仍然写出 growth 字段，
+    # 否则日志里"没有成长中心那一段"会和"跑了但没领到"混在一起，事后读不出来。
+    checkin_credits = as_int(out.get("credit"), 0) if out.get("result") == "CLAIMED" else 0
+    if not with_growth:
+        out["growth"] = "成长中心已设为手动执行，本轮跳过（手动运行：signin.py growth）"
+        out["growth_result"] = "SKIPPED"
+        out["growth_credits"] = 0
+        out["credits_gained"] = checkin_credits
+        out["needs_attention"] = code != 0
+        # 静默判据不再看成长中心：签到已签（或账号未激活）就没什么值得记的。
+        return code, out, out.get("result") in ("ALREADY", "INACTIVE")
     # 签到后顺带跑成长中心；它出任何问题都不能吞掉签到已成功的事实
     try:
         gcode, gout = run_growth(headers, endpoint)
@@ -2951,7 +2971,6 @@ def run_daily(headers, endpoint):
     # ALREADY 里的 today_credit / total_credits 是历史值，绝不能算进"本次新增"，否则
     # 多账号汇总会把每天的历史积分重复累加。
     growth_credits = as_int(gout.get("credits_gained"), 0)
-    checkin_credits = as_int(out.get("credit"), 0) if out.get("result") == "CLAIMED" else 0
     out["growth_credits"] = growth_credits
     out["credits_gained"] = checkin_credits + growth_credits
     if growth_credits or gcode != 0:
@@ -2978,7 +2997,7 @@ RUN_LOCK_ACTIONS = ROTATION_ACTIONS + ("claim", "all")
 def _help_output():
     return {"result": "HELP", "usage": [
         "signin.py [auto|silent|growth|silent-poll|silent-growth|doctor|status|claim|all] "
-        "[--account <账号名|current>]",
+        "[--account <账号名|current>] [--no-growth]",
         "signin.py bind <账号名> [--from <凭据文件>] [--force]",
         "signin.py accounts",
         "signin.py use <账号名>",
@@ -2988,15 +3007,19 @@ def _help_output():
 
 
 def _parse_argv(argv):
-    """把命令行拆成 (action, account, source, force)。
+    """把命令行拆成 (action, account, source, force, with_growth)。
 
     支持两种写法：`signin.py auto --account work` 与 `signin.py --account work auto`；
     bind/use/unbind 的账号名也可以直接跟在命令后面。参数出错抛 ValueError，
     由 main() 统一变成一条 ERROR 汇报（silent 模式同样落盘）。
+
+    --no-growth 只对会"顺带跑成长中心"的动作有意义（auto / silent / 轮询），
+    其余动作给这个开关没有意义，按参数错误处理，免得以为设了其实没生效。
     """
     args = list(argv)
     account = source = None
     force = False
+    no_growth = False
     positional = []
     index = 0
     while index < len(args):
@@ -3017,8 +3040,10 @@ def _parse_argv(argv):
             source = arg.split("=", 1)[1]
         elif arg == "--force":
             force = True
+        elif arg == "--no-growth":
+            no_growth = True
         elif arg in ("-h", "--help", "help"):
-            return "help", None, None, False
+            return "help", None, None, False, True
         elif arg.startswith("-"):
             raise ValueError("未知参数：%s" % arg)
         else:
@@ -3042,20 +3067,22 @@ def _parse_argv(argv):
         raise ValueError("--force 只用于 bind")
     if source is not None and action != "bind":
         raise ValueError("--from 只用于 bind")
-    return action, name, source, force
+    if no_growth and action not in GROWTH_OPTIONAL_ACTIONS:
+        raise ValueError("--no-growth 只用于 %s" % " / ".join(GROWTH_OPTIONAL_ACTIONS))
+    return action, name, source, force, not no_growth
 
 
 def main(argv=None):
     """薄壳：只负责取命令 + 兜住一切异常，保证 silent 模式下结果必定落盘。"""
     args = list(sys.argv[1:] if argv is None else argv)
     try:
-        action, account, source, force = _parse_argv(args)
+        action, account, source, force, with_growth = _parse_argv(args)
     except ValueError as e:
         emit({"result": "ERROR", "report": "命令行参数无效：%s" % e, "needs_attention": True},
              args[0] if args else "auto")
         return 2
     try:
-        return _run(action, account, source, force)
+        return _run(action, account, source, force, with_growth)
     except AuthError as e:
         emit(e.output(), action)
         return 1
@@ -3094,10 +3121,10 @@ def _run_account_command(action, name, source, force):
     return 1 if out.get("needs_attention") else 0
 
 
-def _dispatch(action, headers, endpoint):
+def _dispatch(action, headers, endpoint, with_growth=True):
     """执行单账号动作，返回 (code, out, quiet, steps)。steps 只有调试命令会用到。"""
     if action in ("auto", "silent"):
-        code, out, quiet = run_daily(headers, endpoint)
+        code, out, quiet = run_daily(headers, endpoint, with_growth)
         return code, out, quiet, []
 
     if action in POLL_ACTIONS:
@@ -3105,8 +3132,8 @@ def _dispatch(action, headers, endpoint):
         # 早期版本这里只跑成长中心、刻意不碰签到接口，理由是"签到一天一次就够"；
         # 但那样一来 00:05 那次一旦失败（关机/睡眠/刚开机网络没就绪），当天就再无
         # 第二次机会。现在每次轮询都先查一次签到状态，未签才补——已签的代价只是
-        # 一个查询请求，换来的是一天七次机会。
-        code, out, quiet = run_daily(headers, endpoint)
+        # 一个查询请求，换来的是一天七次机会。--no-growth 时轮询只剩补签，依旧有效。
+        code, out, quiet = run_daily(headers, endpoint, with_growth)
         out["trigger"] = "poll"
         return code, out, quiet, []
 
@@ -3150,7 +3177,7 @@ def _dispatch(action, headers, endpoint):
     return 0, {"result": "OK"}, False, steps
 
 
-def _run_one_account(action, auth_file, label=None, entry=None):
+def _run_one_account(action, auth_file, label=None, entry=None, with_growth=True):
     """跑单个账号的凭据；返回 (code, out, quiet, steps)，所有异常都转成可汇报结果。"""
     if auth_file is None:
         return 1, {"result": "MISSING", "needs_attention": True,
@@ -3194,12 +3221,12 @@ def _run_one_account(action, auth_file, label=None, entry=None):
     endpoint = session_endpoint(session)
     # 只有具名账号（绑定过的）才带 uid 提示：没绑账号时输出与原来保持一致。
     out_entry = {"uid_hint": _uid_hint(session["account"].get("uid"))} if label else {}
-    code, out, quiet, steps = _dispatch(action, headers, endpoint)
+    code, out, quiet, steps = _dispatch(action, headers, endpoint, with_growth)
     out = dict(out_entry, **out) if isinstance(out, dict) else out
     return code, out, quiet, steps
 
 
-def _run_rotation(action, contexts, warnings):
+def _run_rotation(action, contexts, warnings, with_growth=True):
     """多账号串行：一个账号跑完再切下一个；单个账号失败不中断其余账号。
 
     预算在同一份总预算里按"剩余时间 / 剩余账号数"切片（见 _budget_slice），
@@ -3223,7 +3250,7 @@ def _run_rotation(action, contexts, warnings):
             break
         _budget_slice(max(ACCOUNT_MIN_SLICE, remaining / (total - index)))
         try:
-            code, out, quiet, _ = _run_one_account(action, path, label, entry)
+            code, out, quiet, _ = _run_one_account(action, path, label, entry, with_growth)
         except Exception as e:
             # 一个账号的意外异常绝不能带走其余账号——"切到下一个账号"正是这个功能的意义。
             code, quiet = 2, False
@@ -3261,7 +3288,7 @@ def _run_rotation(action, contexts, warnings):
     return overall
 
 
-def _run(action, account=None, source=None, force=False):
+def _run(action, account=None, source=None, force=False, with_growth=True):
     name = account
     # auto-all / silent-all 是显式写法，语义与绑定多账号后的 auto / silent 相同。
     if action in ("auto-all", "silent-all"):
@@ -3284,8 +3311,8 @@ def _run(action, account=None, source=None, force=False):
         with _run_lock(RUN_LOCK_TIMEOUT) as acquired:
             if not acquired:
                 return _skip_locked(action)
-            return _run_accounts(action, name)
-    return _run_accounts(action, name)
+            return _run_accounts(action, name, with_growth)
+    return _run_accounts(action, name, with_growth)
 
 
 def _skip_locked(action):
@@ -3297,7 +3324,7 @@ def _skip_locked(action):
     return 0
 
 
-def _run_accounts(action, name):
+def _run_accounts(action, name, with_growth=True):
     try:
         contexts, warnings = credential_plan(name, rotate=action in ROTATION_ACTIONS)
     except AccountsError as e:
@@ -3313,10 +3340,10 @@ def _run_accounts(action, name):
     if len(contexts) > 1:
         # 多账号：预算要按账号数放大（默认值），再在账号之间切片。
         _start_budget(action, len(contexts))
-        return _run_rotation(action, contexts, warnings)
+        return _run_rotation(action, contexts, warnings, with_growth)
 
     label, path, entry = contexts[0]
-    code, out, quiet, steps = _run_one_account(action, path, label, entry)
+    code, out, quiet, steps = _run_one_account(action, path, label, entry, with_growth)
     _record_account_run(label, out, code, entry)
     if label:
         out.setdefault("account", label)

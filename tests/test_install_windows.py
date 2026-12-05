@@ -172,7 +172,8 @@ class WindowsInstallerTests(unittest.TestCase):
                     self.assertEqual(value["settings"]["Seconds"], seconds)
                     self.assertTrue(value["settings"]["StartWhenAvailable"])
                     self.assertTrue(value["settings"]["Hidden"])
-                    self.assertRegex(value["action"]["Arguments"], '^".*signin[.]py" ' + mode + '$')
+                    self.assertRegex(value["action"]["Arguments"],
+                                     '^".*signin[.]py" ' + mode + ' --no-growth$')
                 self.assertEqual(events[0]["value"]["triggers"]["At"], "00:05")
                 self.assertEqual([t["At"] for t in events[1]["value"]["triggers"]],
                                  ["01:00", "05:00", "09:00", "13:00", "17:00", "21:00"])
@@ -197,7 +198,7 @@ class WindowsInstallerTests(unittest.TestCase):
                     action = event["value"]["action"]
                     self.assertIn("[brackets]", action["Execute"])
                     self.assertIn("[brackets]", action["Arguments"])
-                    self.assertTrue(action["Arguments"].endswith('signin.py" ' + mode))
+                    self.assertTrue(action["Arguments"].endswith('signin.py" ' + mode + ' --no-growth'))
 
     def test_registration_error_stops_even_when_old_tasks_can_be_read(self):
         # The mock reads return Ready even after registration fails: existing tasks

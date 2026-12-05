@@ -268,6 +268,8 @@ launchctl bootstrap gui/$(id -u) ~/Library/LaunchAgents/workbuddy-auto-signin.pl
 > **先领礼物和任务奖励，再开 Buddy，最后派出旅行**。开 Buddy 可能覆盖旅行记录，因此仍在旅行、礼物未领成功或状态不明时会跳过开盒；确认空闲后先使用本轮积累的能量，再派出，每天只运行一次也能兼顾两者。派出时，尚未领养 Buddy 的已知业务拒绝只记为跳过，其他 401 / 403 仍会提醒。
 >
 > 轮询同时兼任**签到兜底**：每轮先查一次签到状态，未签就补上（两个系统都是如此，Windows 的 `silent-poll` 与 macOS 的 `auto` 行为一致）。所以「00:05 没跑成」不再等于「这天断签」。
+>
+> **成长中心也可以只手动跑**：给命令加 `--no-growth`，就只签到——不领旅行礼物、不派 Buddy、不开盲盒、不领任务奖励；想跑成长中心时手动执行 `python signin.py growth`。Windows 安装脚本默认就带这个参数（任务计划里能看到 `silent --no-growth`），想恢复「定时任务顺带跑成长中心」，用 `install-windows.ps1 -WithGrowth` 重装即可。
 
 ---
 
@@ -295,6 +297,7 @@ python signin.py silent         # 同 auto，但输出写入日志文件而非 s
 python signin.py growth         # 仅成长中心（不签到）
 python signin.py silent-poll    # 轮询：补签（未签才签）+ 成长中心，空跑不写日志（配合模式 B 的轮询任务）
 python signin.py silent-growth  # silent-poll 的旧名，行为完全相同（老计划任务仍可用）
+python signin.py silent --no-growth   # 只签到：成长中心一律不动（要成长中心时手动跑 growth）
 python signin.py status         # 仅查签到状态（调试）
 python signin.py doctor         # 离线检查凭据格式及运行时能力，不解密、不联网
 python signin.py claim          # 仅领取签到（调试，幂等）

@@ -11,10 +11,20 @@
 #     powershell -ExecutionPolicy Bypass -File .\install-windows.ps1
 #
 # 会创建两个定时任务：
-#   1) WorkBuddyAutoSignin   每天 00:05    签到 + 成长中心，静默写 signin.log
-#   2) WorkBuddyGrowthPoll   每 4 小时     补签（未签才签）+ 成长中心全套
+#   1) WorkBuddyAutoSignin   每天 00:05    只签到，静默写 signin.log
+#   2) WorkBuddyGrowthPoll   每 4 小时     补签（未签才签），不碰成长中心
 #
 # 两者都零 Token、无窗口、开机错过会自动补跑。
+#
+# 成长中心默认手动：定时任务带 --no-growth，不会领旅行礼物、不会派 Buddy、
+# 不会开盲盒、不会领任务奖励。想让它恢复自动，安装时加 -WithGrowth：
+#     powershell -ExecutionPolicy Bypass -File .\install-windows.ps1 -WithGrowth
+# 想手动跑一次成长中心（不受定时任务影响）：
+#     pythonw.exe signin.py growth
+
+param(
+    [switch]$WithGrowth   # 加 -WithGrowth 则定时任务照旧顺带跑成长中心
+)
 
 $ErrorActionPreference = "Stop"
 
@@ -101,8 +111,8 @@ Write-Host " $signin" -ForegroundColor Green
 # --- 3. 创建两个定时任务 ---
 Write-Host "[3/3] 创建定时任务 ..." -NoNewline
 $taskRows = @(
-    @{ Name = "WorkBuddyAutoSignin"; When = "每天 00:05"; What = "签到 + 成长中心" },
-    @{ Name = "WorkBuddyGrowthPoll"; When = "每 4 小时"; What = "补签 + 成长中心全套" }
+    @{ Name = "WorkBuddyAutoSignin"; When = "每天 00:05"; What = "签到（成长中心手动）" },
+    @{ Name = "WorkBuddyGrowthPoll"; When = "每 4 小时"; What = "补签（成长中心手动）" }
 )
 $registeredTasks = @()
 $verifiedTasks = @()
@@ -119,8 +129,12 @@ try {
     $principal = New-ScheduledTaskPrincipal -UserId $userId -LogonType Interactive `
         -RunLevel Limited -ErrorAction Stop
 
+    # 成长中心默认手动：任务参数里带 --no-growth，签到照旧自动。$growthArg 直接拼在
+    # 动作后面，-WithGrowth 时为空串，行为与旧版安装脚本完全一致。
+    $growthArg = if ($WithGrowth) { "" } else { " --no-growth" }
+
     # 任务 1：每日签到（每天 00:05）
-    $act1 = New-ScheduledTaskAction -Execute $pythonw -Argument "`"$signin`" silent" -ErrorAction Stop
+    $act1 = New-ScheduledTaskAction -Execute $pythonw -Argument "`"$signin`" silent$growthArg" -ErrorAction Stop
     $tri1 = New-ScheduledTaskTrigger -Daily -At "00:05" -ErrorAction Stop
     $set1 = New-ScheduledTaskSettingsSet -StartWhenAvailable -Hidden `
             -DontStopIfGoingOnBatteries -AllowStartIfOnBatteries `
@@ -140,11 +154,12 @@ try {
     foreach ($hh in @("01:00", "05:00", "09:00", "13:00", "17:00", "21:00")) {
         $tri2 += New-ScheduledTaskTrigger -Daily -At $hh -ErrorAction Stop
     }
-    # 跑的是 silent-poll：先查签到状态、未签才补签，再跑成长中心。签到的机会因此
-    # 从"一天一次"变成"一天七次"——00:05 那次撞上关机/睡眠/刚开机网络没就绪时，
-    # 01 点那轮就能兜住，而不是眼睁睁断掉连签。（silent-growth 是它的旧名，
-    # 已经装过旧版计划任务的机器继续用那个名字也能跑，行为一致。）
-    $act2 = New-ScheduledTaskAction -Execute $pythonw -Argument "`"$signin`" silent-poll" -ErrorAction Stop
+    # 跑的是 silent-poll：先查签到状态、未签才补签（--no-growth 时到此为止，不再跑
+    # 成长中心）。签到的机会因此从"一天一次"变成"一天七次"——00:05 那次撞上关机/
+    # 睡眠/刚开机网络没就绪时，01 点那轮就能兜住，而不是眼睁睁断掉连签。
+    # （silent-growth 是它的旧名，已经装过旧版计划任务的机器继续用那个名字也能跑，
+    # 行为一致。）
+    $act2 = New-ScheduledTaskAction -Execute $pythonw -Argument "`"$signin`" silent-poll$growthArg" -ErrorAction Stop
     $set2 = New-ScheduledTaskSettingsSet -StartWhenAvailable -Hidden `
             -DontStopIfGoingOnBatteries -AllowStartIfOnBatteries `
             -ExecutionTimeLimit (New-TimeSpan -Minutes 5) -ErrorAction Stop
